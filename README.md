@@ -3,7 +3,7 @@
 单文件 Cloudflare Module Worker，前端只调用同源 `/api`，
 所有 Cloudflare API 请求都由 Worker 后端代理转发，浏览器不再直连 `api.cloudflare.com`（无 CORS 问题）。
 
-> 当前版本：v2.5（`worker.js` 单文件，前后端都打包在里面）。
+> 当前版本：v2.8.2（`worker.js` 单文件，前后端都打包在里面）。
 
 ## 功能
 
@@ -16,13 +16,22 @@
 - **域名/DNS**：Zone 管理、记录 CRUD、PATCH 更新、批量导入
   - 注意：2026-06-30 起 DNS 记录不能通过更新接口改类型，需删除重建
 - **Pages**：项目管理、部署记录、触发/重试/回滚/删除部署、自定义域名
-- **用量统计**：GraphQL 今日请求、按 Worker 排行
+- **隧道管理**：Cloudflare Tunnel 列表、新建、详情（令牌与 `cloudflared` 启动命令）、路由规则编辑、删除；新建/删除时自动维护 CNAME 记录
+- **用量统计**：GraphQL 今日请求、按 Worker 排行；KV / D1 / R2 用量卡（当日读写量与存储，对照免费额度显示进度）
 - **设置**：workers.dev 子域名、鉴权方式查看、反馈入口
 - **OAuth 登录**：点"使用 Cloudflare 账号登录"，走官方 OAuth 2.0 + PKCE 授权，
   不用创建/粘贴 API Token；token 快过期自动刷新；多账号切换互不干扰
 
-## 新功能说明（v2.1 → v2.5）
+## 新功能说明（v2.1 → v2.8.2）
 
+- **v2.8.2**
+  - OAuth 授权范围新增 `argotunnel.read` / `argotunnel.write`（隧道管理）
+  - 「检测 Token 权限」新增隧道探针，添加账号的所需权限说明同步补 Argo Tunnel
+- **v2.8**
+  - 新增「隧道管理」：列表 / 新建 / 详情 / 路由规则编辑 / 删除，自动维护 CNAME（v2.8.1 起新建与编辑改成「子域名 + 主域名下拉」）
+- **v2.7**
+  - 概览与 KV / D1 / R2 页新增用量卡（自动加载、限流自动重试）
+  - 修复用量排行被 `__unknown__` 占榜
 - **v2.5**
   - 设置页删除整个 OAuth 登录配置卡片，界面更干净
   - Workers 列表路由加载改为并行（原逐 zone 串行，zone 多时明显变快）
@@ -111,7 +120,7 @@ wrangler kv namespace create CF_ACCOUNTS_KV
 
 - 进到 Worker 页面 → 右上角「编辑代码」
 - 把编辑器里的示例代码全删掉
-- 用记事本打开本地的 `worker.js`，全选复制，粘贴进去（文件约 455KB，粘贴时页面可能卡几秒，耐心等）
+- 用记事本打开本地的 `worker.js`，全选复制，粘贴进去（文件约 520KB，粘贴时页面可能卡几秒，耐心等）
 - 点「保存并部署」
 
 注意：`worker.js` 已经是打包好的完整单文件（前端都嵌在里面了），只贴这一个文件就行。
@@ -151,10 +160,38 @@ wrangler kv namespace create CF_ACCOUNTS_KV
 OAuth 说明：标准 Authorization Code + PKCE（S256）流程；access token 过期前 2 分钟
 自动用 refresh token 续期；OAuth 应用为公开应用，任何 Cloudflare 账号都能授权登录；
 账号列表显示 Cloudflare 账号邮箱（绿色 OAuth 徽标），多账号切换互不干扰；
-设置页"OAuth 登录配置"可更换 Client ID（Client ID 是公开标识，可放心填写）。
+Client ID 通过部署环境变量 `OAUTH_CLIENT_ID` 预置（未配置时使用内置默认）；Client ID 是公开标识，可放心填写。
 
 凭据保存在浏览器 localStorage，每次请求发送给同源 Worker 后端，
 不直接发往前端的 `api.cloudflare.com`。
+
+## 所需权限清单
+
+面板功能要全开，三种登录方式分别需要配的权限：
+
+### API Token 模式（在令牌编辑页逐项添加）
+
+- Workers Scripts（读写）、Workers KV Storage（读写）、D1（读写）、Workers R2 Storage（读写）
+- Zone / DNS（读写）
+- Account Settings（读）、Account Analytics（读）
+- Cloudflare Pages（读写）
+- **Argo Tunnel (Legacy)（读写）** — v2.8 起隧道管理需要；在令牌编辑页的「Cloudflare One / Zero Trust」分组里，搜 Argo Tunnel
+
+> 面板设置页的「检测 Token 权限」会逐项探测以上权限是否到位（含隧道一项）。
+
+### OAuth 模式（在 OAuth 客户端里勾选）
+
+客户端必须包含以下 23 个 scope，少勾任何一个，登录时都会报 `invalid_scope`：
+
+```
+workers-scripts.admin workers-routes.read workers-routes.write workers-tail.read workers-kv-storage.read workers-kv-storage.write d1.read d1.write workers-r2.read workers-r2.write zone.read zone.write dns.read dns.write page.read page.write analytics.read account-analytics.read account-settings.read memberships.read user-details.read argotunnel.read argotunnel.write
+```
+
+其中 `argotunnel.read` / `argotunnel.write` 在客户端编辑界面里对应 **Argo Tunnel (Legacy)** 一行的 Edit / Read（搜索 Cloudflare Tunnel 也能定位到）。图文步骤见下方 OAuth 客户端配置教程。
+
+### Global API Key 模式
+
+无需任何配置：Global Key 本身就是账号全部权限。
 
 ## OAuth 客户端配置
 
